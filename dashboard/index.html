@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TRIAD KV dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f5f9;--panel:#fff;--ink:#111c2d;--mut:#596579;--line:#dce1ea;--ok:#0f7b55;--warn:#96610a;--bad:#c0362c;--acc:#3346d3}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121826;--panel:#1b2335;--ink:#edf0f7;--mut:#a4aec2;--line:#323d55;--ok:#48c99a;--warn:#e5ad52;--bad:#ff8176;--acc:#96a3ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,sans-serif}
+main,header{max-width:1180px;margin:auto;padding:16px}header,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{margin:0;font-size:28px}h2{margin:0 0 10px;font-size:17px}header p{margin:0;color:var(--mut)}.grow{flex:1}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:16px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px;min-width:0}
+button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:5px 11px}
+button{cursor:pointer}button:hover{border-color:var(--ink)}.pri{background:var(--ink);color:var(--panel)}:focus-visible{outline:2px solid var(--ok)}
+input{flex:1 1 130px;min-width:0}.ok{color:var(--ok)}.warn,.stale,.slow{color:var(--warn)}.bad,.err,.miss,.down{color:var(--bad)}.mut{color:var(--mut)}
+svg{width:100%;display:block;fill:var(--ink)}.nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.nodes button{width:100%;margin-top:4px;padding:3px}
+pre,.log,td{font-family:"JetBrains Mono",monospace;font-size:12px}pre{white-space:pre-wrap;max-height:220px;overflow:auto}
+.scroll{overflow:auto;max-height:300px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px;border-bottom:1px solid var(--line)}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}#stats b{display:block;font-size:24px}
+header{background:#111c2d;color:#fff;border-radius:14px;margin-top:16px;padding:28px}header p{color:#c3cbda}header h1{font-size:40px;font-weight:800;letter-spacing:-.02em}header button{background:transparent;color:#fff;border-color:#596579}
+#sys{background:#fff;padding:5px 12px;border-radius:20px;color:#0f7b55}#sys.bad{color:#c0362c}
+section{border-radius:14px}h2{font-weight:800}button{font-weight:600}.pri{background:var(--acc);border-color:var(--acc);color:var(--panel)}
+#votes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}#votes div{border:2px solid var(--line);border-radius:10px;padding:10px;overflow-wrap:anywhere}#votes .yes{border-color:var(--ok)}#votes .no{border-color:var(--bad)}
+#verdict{font-size:22px;font-weight:800;margin:0}g[role=button]{cursor:pointer}g[role=button]:hover rect{stroke-width:4}
+#toast{position:fixed;right:16px;bottom:16px;max-width:360px;background:var(--ink);color:var(--panel);padding:12px 16px;border-radius:10px}#toast:empty{display:none}
+</style></head><body>
+<header><div class="grow"><h1>TRIAD KV</h1><p>The distributed key-value store that refuses rather than guesses. Three replicas, two must agree. Break it and see.</p></div>
+<b id="sys" role="status">Connecting…</b><button id="theme">Switch theme</button></header>
+<main>
+<section aria-live="polite"><h2>Quorum decision</h2><p id="verdict">Waiting for your first request</p><p class="mut" id="why">Every answer needs 2 of 3 replicas. Write or read a key to watch them vote.</p><div id="votes"><div>Node A</div><div>Node B</div><div>Node C</div></div></section>
+<div class="two">
+<section><h2>Cluster</h2><p class="mut">Click a node in the map to crash or restart it.</p><svg id="map" viewBox="0 0 600 250" role="img" aria-label="Coordinator and three replicas"></svg>
+<div class="nodes" id="ctl"></div>
+<p class="row"><button onclick="fault('heal')">Heal partition</button><button onclick="post('/api/sync')">Sync replicas now</button></p></section>
+<section><h2>Read and write</h2>
+<div class="row"><input id="key" placeholder="Key, e.g. user_101" aria-label="Key"><input id="val" placeholder="Value" aria-label="Value"></div>
+<p class="row"><label for="via">Client connected to</label><select id="via"><option value="">Majority side</option><option>A</option><option>B</option><option>C</option></select></p>
+<div class="row"><button class="pri" onclick="op('PUT')">Put</button><button onclick="op('GET')">Get</button><button onclick="op('DELETE')">Delete</button><button onclick="load()">Run 30-write load test</button></div>
+<pre id="out">Results appear here.</pre></section>
+</div>
+<section><h2>Guided failure demo</h2><p id="cap">Walks through crash, delay, partition and repair, one step at a time.</p><button class="pri" id="next">Start demo</button></section>
+<div class="two"><section><h2>System overview</h2><div id="stats"></div></section>
+<section><h2>Latency of your requests</h2><svg id="chart" viewBox="0 0 400 100" preserveAspectRatio="none"></svg><p class="mut" id="sum">Run an operation to plot it. Red bars are refused requests.</p></section></div>
+<section><h2>Replica monitor</h2><p class="row"><input id="find" placeholder="Filter keys" aria-label="Filter keys"></p><div class="scroll" id="tbl"></div></section>
+<section><div class="row"><h2 class="grow">Operation log</h2><select id="lvl" aria-label="Log level"><option value="">All events</option><option value="ok">Successes</option><option value="warn">Warnings</option><option value="err">Errors</option></select><button onclick="save()">Export JSON</button></div><div class="scroll log" id="log"></div></section>
+<div class="two"><section><h2>Why it never lies</h2><ul><li>A write commits only after 2 of 3 replicas acknowledge it.</li><li>A read needs 2 answers, including the committed version, or returns 503.</li><li>Read repair and anti-entropy fix stale replicas. Deletes leave tombstones.</li><li>The minority side of a partition refuses reads and writes.</li><li>Slow nodes don’t hold up a request once quorum is met.</li></ul></section>
+<section><h2>Known limits</h2><ul><li>One coordinator, so it is a single point of failure.</li><li>Survives one unavailable replica, not two.</li><li>Partitions are simulated at the coordinator.</li><li>A failed write has an uncertain outcome on replicas; reads ignore it.</li><li>No idempotency keys. Sync compares full snapshots.</li></ul></section></div>
+</main><div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s),IDS=['A','B','C'],lat=[];let logs=[],data,step=0,last={};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const paint=(id,h)=>{if(last[id]!==h){$('#'+id).innerHTML=last[id]=h}};
+async function api(u,method='GET',body){try{const r=await fetch(u,{method,headers:{'Content-Type':'application/json'},body:body&&JSON.stringify(body)});return{status:r.status,body:await r.json()}}catch{return{status:0,body:{error:'Cannot reach the coordinator. Is python main.py running?'}}}}
+let timer;
+function say(t){$('#toast').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',4500)}
+async function post(u,b){const r=await api(u,'POST',b),x=r.body,was=$('#map').innerHTML.includes('Isolated');
+ say(r.status!==200?x.detail||x.error:u==='/api/sync'?(x.repaired?`Sync repaired ${x.repaired} records.`:'Sync checked the replicas: nothing to repair.'):u.endsWith('heal')?(was?'Partition healed.':'No partition to heal.'):'Fault control applied.');await refresh()}
+const fault=(a,n,q='')=>post(`/api/fault/${a}${n?'/'+n:''}${q}`);
+const isolate=n=>post('/api/fault/partition',{groups:[IDS.filter(x=>x!==n),[n]]});
+async function kv(m,key,value,via=''){const t=performance.now(),r=await api(`/api/kv/${encodeURIComponent(key)}${via?'?via='+via:''}`,m,m==='PUT'?{value}:undefined);
+ const ms=performance.now()-t,good=!!r.body.ok;lat.push({ms,good});if(lat.length>60)lat.shift();chart();pulse(r.body);verdict(m,key,r.body);return{...r,ms,good}}
+function verdict(m,key,b){const ok=!!b.ok,v=$('#verdict');v.textContent=ok?(m==='GET'?'Verified answer':'Committed'):'Refused';v.className=ok?'ok':'bad';
+ $('#why').textContent=ok?(m==='GET'?(b.found?`${key} = ${b.value} (version ${b.version})`:`Nothing is committed under ${key}.`):`${m} ${key} reached quorum as version ${b.version}.`):b.error||b.detail||'Request failed.';
+ $('#votes').innerHTML=IDS.map(n=>{let c='',t='No reply counted';if(b.acks&&b.acks.includes(n)){c='yes';t='Acknowledged'}else if(b.replicas&&!Array.isArray(b.replicas)&&n in b.replicas){c='yes';t='Answered v'+b.replicas[n]}else if(b.failed&&b.failed[n]){c='no';t='Failed: '+b.failed[n]}else if(b.slow&&b.slow.includes(n))t='Not waited for';if(b.repaired&&b.repaired.includes(n))t+=', then repaired';return`<div class="${c}"><b>Node ${n}</b><br>${esc(t)}</div>`}).join('')}
+async function op(m){const k=$('#key').value.trim();if(!k){$('#out').textContent='Enter a key first.';return}
+ const r=await kv(m,k,$('#val').value,$('#via').value);$('#out').className=r.good?'ok':'bad';$('#out').textContent=`${m} ${k}: HTTP ${r.status}\n${JSON.stringify(r.body,null,2)}`;refresh()}
+async function load(){const a=[];let ok=0;for(let i=0;i<30;i++){const r=await kv('PUT','bench_'+i,i,$('#via').value);a.push(r.ms);ok+=r.good;$('#out').textContent=`Load test ${i+1}/30`}
+ a.sort((x,y)=>x-y);$('#out').className='';$('#out').textContent=`${ok}/30 writes committed\np50 ${a[14].toFixed(1)} ms\np95 ${a[28].toFixed(1)} ms\nmax ${a[29].toFixed(1)} ms`;refresh()}
+function chart(){const max=Math.max(...lat.map(l=>l.ms),1);$('#chart').innerHTML=lat.map((l,i)=>`<rect x="${i*6.6}" y="${100-Math.max(3,l.ms/max*96)}" width="5" height="${Math.max(3,l.ms/max*96)}" style="fill:var(--${l.good?'ok':'bad'})"/>`).join('');$('#sum').textContent=`Peak ${max.toFixed(0)} ms over the last ${lat.length} requests.`}
+const X={A:100,B:300,C:500};
+function pulse(b){if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;(b.acks||Object.keys(b.replicas||{})).forEach(n=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('r',7);c.style.fill='var(--ok)';$('#map').append(c);
+ c.animate([{transform:'translate(300px,55px)'},{transform:`translate(${X[n]}px,185px)`}],{duration:600}).onfinish=()=>c.remove()})}
+function status(s){$('#sys').textContent=s.quorum.ok?'Operational':'Quorum lost, refusing operations';$('#sys').className=s.quorum.ok?'ok':'bad';
+ const main=s.partition&&s.partition.reduce((a,b)=>b.length>a.length?b:a),state=n=>!n.up?['down','Crashed','bad']:main&&!main.includes(n.id)?['down','Isolated','bad']:n.delay_ms?['slow',`Slow, ${n.delay_ms} ms`,'warn']:['ok','Online','ok'];
+ const map=s.nodes.map(n=>{const[c,t,v]=state(n),x=X[n.id];return`<g role="button" tabindex="0" aria-label="Crash or restart node ${n.id}" onclick="fault('${n.up?'crash':'restart'}','${n.id}')" onkeydown="if(event.key==='Enter')fault('${n.up?'crash':'restart'}','${n.id}')"><line x1="300" y1="55" x2="${x}" y2="185" style="stroke:var(--${v});stroke-width:3" ${c==='down'?'stroke-dasharray="4 9"':''}/><rect x="${x-80}" y="185" width="160" height="60" rx="8" style="fill:var(--panel);stroke:var(--${v});stroke-width:2"/><text x="${x}" y="209" text-anchor="middle" font-weight="600">Node ${n.id}, v${n.latest}</text><text x="${x}" y="231" text-anchor="middle" style="fill:var(--${v})">${t}</text></g>`}).join('');
+ const h=map+'<rect x="215" y="10" width="170" height="45" rx="8" style="fill:var(--ink)"/><text x="300" y="38" text-anchor="middle" style="fill:var(--panel)">Coordinator :8000</text>';if(last.map!==h)paint('map',h);
+ paint('ctl',s.nodes.map(n=>`<div><b>Node ${n.id}</b> <span class="mut">${n.keys} keys</span><button onclick="fault('${n.up?'crash':'restart'}','${n.id}')">${n.up?'Crash':'Restart'}</button><button onclick="fault('delay','${n.id}','?ms=1000')">Delay 1 s</button><button onclick="fault('delay','${n.id}','?ms=5000')">Delay 5 s</button><button onclick="fault('delay','${n.id}','?ms=0')">Clear delay</button><button onclick="isolate('${n.id}')">Isolate</button></div>`).join(''));
+ const t=s.stats;paint('stats',[[s.nodes.filter(n=>n.up).length+'/3','Healthy nodes'],[t.writes_ok,'Writes committed'],[t.reads_ok,'Reads served'],[t.writes_failed+t.reads_failed,'Refused'],[t.repairs,'Repairs'],[t.syncs,'Syncs'],[t.avg_write_ms+' ms','Average write'],[t.avg_read_ms+' ms','Average read']].map(([a,b])=>`<div><b>${a}</b>${b}</div>`).join(''))}
+function table(){if(!data)return;const f=$('#find').value,keys=[...new Set([data.committed,...Object.values(data.nodes)].flatMap(x=>Object.keys(x||{})))].filter(k=>k.includes(f)).sort();
+ paint('tbl',keys.length?'<table><tr><th>Key</th>'+IDS.map(n=>`<th>Node ${n}</th>`).join('')+'<th>Committed</th></tr>'+keys.map(k=>{const c=data.committed[k];return`<tr><td>${esc(k)}</td>${IDS.map(n=>{const d=data.nodes[n],r=d&&d[k];return!d?'<td class="bad">offline</td>':!r?'<td class="miss">missing</td>':`<td class="${c&&c.version===r.version?'ok':'stale'}">${r.deleted?'tombstone':esc(JSON.stringify(r.value))} v${r.version}</td>`}).join('')}<td>${c?'v'+c.version+(c.deleted?' deleted':''):'none'}</td></tr>`}).join('')+'</table>':'<p class="mut">No matching keys. Put a value to see it replicate.</p>')}
+function showLog(){const l=$('#lvl').value;paint('log',logs.filter(e=>!l||e.level===l).map(e=>`<div class="${e.level}">${e.t} ${esc(e.msg)}</div>`).join(''))}
+function save(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(logs,null,2)],{type:'application/json'}));a.download='triad-log.json';a.click()}
+async function refresh(){const[s,r,l]=await Promise.all(['status','replicas','logs'].map(p=>api('/api/'+p)));
+ if(s.status===200)status(s.body);else{$('#sys').textContent='Coordinator unreachable';$('#sys').className='bad'}
+ if(r.status===200){data=r.body;table()}if(l.status===200){logs=l.body;showLog()}}
+const put=(v,via)=>kv('PUT','demo',v,via);
+const demo=[
+['Reset, then write to all three replicas.',async()=>{await fault('heal');for(const n of IDS){await fault('restart',n);await fault('delay',n,'?ms=0')}return put('one')}],
+['Crash B. The write still commits on A and C.',async()=>{await fault('crash','B');return put('two')}],
+['Restart B. Anti-entropy sends it what it missed.',()=>fault('restart','B')],
+['Delay C by 5 s. The write does not wait for it.',async()=>{await fault('delay','C','?ms=5000');return put('three')}],
+['Isolate C and write from its side. It is refused.',async()=>{await fault('delay','C','?ms=0');await isolate('C');return put('minority','C')}],
+['The majority side keeps writing.',()=>put('four')],
+['Heal and read. C is brought up to date.',async()=>{await fault('heal');return kv('GET','demo')}]];
+$('#next').onclick=async e=>{const b=e.target,[text,run]=demo[step];b.disabled=true;$('#cap').textContent=text;const r=await run();
+ if(r)$('#cap').textContent=`${text} Result: HTTP ${r.status}.`;await refresh();step=(step+1)%demo.length;b.disabled=false;b.textContent=step?`Next step (${step+1} of ${demo.length})`:'Restart demo'};
+const theme=t=>document.documentElement.dataset.theme=t;
+theme(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+$('#theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+$('#find').oninput=table;$('#lvl').onchange=showLog;
+(async function poll(){await refresh();setTimeout(poll,1500)})();
+</script></body></html>
